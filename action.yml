@@ -1,0 +1,58 @@
+name: Semantic Setup
+description: Authenticate with Semantic over GitHub OIDC and prepare the review runtime.
+
+inputs:
+  tier:
+    description: Review depth for this run (fast, balanced, or deep).
+    required: false
+    default: balanced
+  fail-on:
+    description: Optional severity that should fail the workflow (high or medium).
+    required: false
+    default: ""
+  retention-days:
+    description: How many days to keep the encrypted review artifact.
+    required: false
+    default: "14"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: "22"
+
+    - name: Download Semantic runtime
+      shell: bash
+      run: |
+        set -euo pipefail
+        RUNTIME_URL="https://github.com/TrySemantic/review/releases/download/runtime-v1/semantic-runtime-49933180545.tar.gz"
+        RUNTIME_SHA256="9f001bb501655b70bd1b2e2377da03c6982c95bef8867af34dca71089c98ccd2"
+        if [[ -z "$RUNTIME_URL" || -z "$RUNTIME_SHA256" || "$RUNTIME_URL" == *"__RUNTIME_"* ]]; then
+          echo "Semantic runtime metadata has not been published for this setup action." >&2
+          exit 1
+        fi
+        DOWNLOAD_DIR="$RUNNER_TEMP/semantic-runtime-download"
+        mkdir -p "$DOWNLOAD_DIR"
+        curl -fsSL --retry 5 --retry-delay 3 -o "$DOWNLOAD_DIR/runtime.tar.gz" "$RUNTIME_URL"
+        printf '%s  %s\n' "$RUNTIME_SHA256" "$DOWNLOAD_DIR/runtime.tar.gz" | sha256sum -c -
+        rm -rf "$RUNNER_TEMP/semantic-runtime"
+        mkdir -p "$RUNNER_TEMP/semantic-runtime"
+        tar -xzf "$DOWNLOAD_DIR/runtime.tar.gz" -C "$RUNNER_TEMP/semantic-runtime"
+
+    - name: Authenticate with Semantic (OIDC)
+      shell: bash
+      env:
+        INPUT_TIER: ${{ inputs.tier }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_RETENTION_DAYS: ${{ inputs.retention-days }}
+        SEMANTIC_RUNTIME_DIR: ${{ runner.temp }}/semantic-runtime
+      run: |
+        set -euo pipefail
+        node "${SEMANTIC_RUNTIME_DIR}/packages/control-plane/dist/action/cli.js" setup \
+          --tier "$INPUT_TIER" \
+          --fail-on "$INPUT_FAIL_ON" \
+          --retention-days "$INPUT_RETENTION_DAYS" \
+          --runtime-dir "$SEMANTIC_RUNTIME_DIR" \
+          --session-file "$RUNNER_TEMP/semantic/session.json"

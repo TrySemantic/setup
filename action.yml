@@ -27,8 +27,8 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        RUNTIME_URL="https://github.com/TrySemantic/review/releases/download/runtime-v1/semantic-runtime-49933180545.tar.gz"
-        RUNTIME_SHA256="9f001bb501655b70bd1b2e2377da03c6982c95bef8867af34dca71089c98ccd2"
+        RUNTIME_URL="https://github.com/TrySemantic/review/releases/download/runtime-v1/semantic-runtime-49934012548.tar.gz"
+        RUNTIME_SHA256="e7e9ac846af398dfcf4c63f7c882a6b3a1553af2bba4ce4cf774790b670e8b63"
         if [[ -z "$RUNTIME_URL" || -z "$RUNTIME_SHA256" || "$RUNTIME_URL" == *"__RUNTIME_"* ]]; then
           echo "Semantic runtime metadata has not been published for this setup action." >&2
           exit 1

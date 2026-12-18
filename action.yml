@@ -15,6 +15,11 @@ inputs:
     required: false
     default: "14"
 
+outputs:
+  review_enabled:
+    description: "false when reviews are disabled for this PR or the snapshot was already reviewed."
+    value: ${{ steps.authenticate.outputs.review_enabled }}
+
 runs:
   using: composite
   steps:
@@ -27,8 +32,8 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        RUNTIME_URL="https://github.com/TrySemantic/review/releases/download/runtime-v1/semantic-runtime-49992896285.tar.gz"
-        RUNTIME_SHA256="8768a28184c3178b66e3868750fa68b5d27c5dfc9224a83bd1e337b5a5e5ac64"
+        RUNTIME_URL="https://github.com/TrySemantic/review/releases/download/runtime-v1/semantic-runtime-50404299723.tar.gz"
+        RUNTIME_SHA256="731dc8fe59594de9aa2df17d78a75ce39aaa2f1e02b8b707b64a258c1fbc0ecc"
         if [[ -z "$RUNTIME_URL" || -z "$RUNTIME_SHA256" || "$RUNTIME_URL" == *"__RUNTIME_"* ]]; then
           echo "Semantic runtime metadata has not been published for this setup action." >&2
           exit 1
@@ -42,8 +47,10 @@ runs:
         tar -xzf "$DOWNLOAD_DIR/runtime.tar.gz" -C "$RUNNER_TEMP/semantic-runtime"
 
     - name: Authenticate with Semantic (OIDC)
+      id: authenticate
       shell: bash
       env:
+        GITHUB_TOKEN: ${{ github.token }}
         INPUT_TIER: ${{ inputs.tier }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_RETENTION_DAYS: ${{ inputs.retention-days }}

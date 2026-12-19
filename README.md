@@ -2,9 +2,9 @@
 
 Semantic reviews pull requests on your GitHub-hosted runner. The workflow splits the work into three jobs so a compromised review update cannot write to the repository or publish GitHub checks on its own:
 
-- `TrySemantic/setup@28ec9b02175f67ecfbaba8d638f7175fcccde802` runs in a small setup job before checkout. It checks the fork guard and PR checkbox, looks for an existing review on the head commit, authenticates with GitHub OIDC, charges the workspace credit cost for the requested tier, and passes a short-lived OpenRouter session to the review job.
+- `TrySemantic/setup@053b0c6c61133ca3f1400605edd386fad0fdab12` runs in a small setup job before checkout. It checks the fork guard and PR checkbox, looks for an existing review on the head commit, authenticates with GitHub OIDC, charges the workspace credit cost for the requested tier, and passes a short-lived OpenRouter session to the review job.
 - `TrySemantic/review@v1` runs in a read-only job with only `contents: read`. It downloads the checksum-verified runtime inside Fence, runs the review, and uploads the encrypted bundle plus review metadata as artifacts. It receives no GitHub write permission and no OIDC permission.
-- `TrySemantic/setup/publish@28ec9b02175f67ecfbaba8d638f7175fcccde802` runs in a separate publish job with only `actions: read`, `checks: write`, and `pull-requests: write`. It downloads the metadata artifact, checks it against the pull request event and commit SHAs, and publishes the Semantic check run and `Review with Semantic` link.
+- `TrySemantic/setup/publish@053b0c6c61133ca3f1400605edd386fad0fdab12` runs in a separate publish job with only `actions: read`, `checks: write`, and `pull-requests: write`. It downloads the metadata artifact, checks it against the pull request event and commit SHAs, and publishes the Semantic check run and `Review with Semantic` link.
 
 The setup and publisher actions are pinned static commits. `TrySemantic/review@v1` and its runtime release are updated by Semantic releases so review behavior and models can improve without editing your workflow.
 
@@ -39,7 +39,7 @@ jobs:
       retention_days: ${{ steps.semantic_setup.outputs.retention_days }}
     steps:
       - id: semantic_setup
-        uses: TrySemantic/setup@28ec9b02175f67ecfbaba8d638f7175fcccde802
+        uses: TrySemantic/setup@053b0c6c61133ca3f1400605edd386fad0fdab12
         with:
           tier: balanced
 
@@ -88,12 +88,13 @@ jobs:
       - name: Download unpublished review metadata
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          artifact-id: ${{ needs.review.outputs.metadata_artifact_id }}
+          artifact-ids: ${{ needs.review.outputs.metadata_artifact_id }}
           path: ${{ runner.temp }}/semantic-metadata
+          merge-multiple: true
           github-token: ${{ github.token }}
 
       - name: Publish Semantic check run and PR link
-        uses: TrySemantic/setup/publish@28ec9b02175f67ecfbaba8d638f7175fcccde802
+        uses: TrySemantic/setup/publish@053b0c6c61133ca3f1400605edd386fad0fdab12
         with:
           metadata-path: ${{ runner.temp }}/semantic-metadata/check-run-meta.json
           artifact-id: ${{ needs.review.outputs.artifact_id }}

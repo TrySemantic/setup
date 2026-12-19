@@ -24,7 +24,7 @@ jobs:
       retention_days: ${{ steps.semantic_setup.outputs.retention_days }}
     steps:
       - id: semantic_setup
-        uses: TrySemantic/setup@053b0c6c61133ca3f1400605edd386fad0fdab12
+        uses: TrySemantic/setup@4281fa791ad313ce252ced9a15d79f83ebc50f75
         with:
           tier: balanced
 
@@ -79,7 +79,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Publish Semantic check run and PR link
-        uses: TrySemantic/setup/publish@053b0c6c61133ca3f1400605edd386fad0fdab12
+        uses: TrySemantic/setup/publish@4281fa791ad313ce252ced9a15d79f83ebc50f75
         with:
           metadata-path: ${{ runner.temp }}/semantic-metadata/check-run-meta.json
           artifact-id: ${{ needs.review.outputs.artifact_id }}

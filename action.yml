@@ -1,5 +1,5 @@
 name: Semantic Setup
-description: Authenticate with Semantic over GitHub OIDC and prepare the review runtime.
+description: Check PR review enablement, authenticate with GitHub OIDC, and mint a short-lived review session.
 
 inputs:
   tier:
@@ -17,8 +17,14 @@ inputs:
 
 outputs:
   review_enabled:
-    description: "false when reviews are disabled for this PR or the snapshot was already reviewed."
-    value: ${{ steps.authenticate.outputs.review_enabled }}
+    description: "true when setup minted a review session; false when reviews are disabled or already reviewed."
+    value: ${{ steps.setup.outputs.review_enabled }}
+  session_b64:
+    description: Base64-encoded private session JSON passed to the isolated review job.
+    value: ${{ steps.setup.outputs.session_b64 }}
+  retention_days:
+    description: Artifact retention days configured for this run.
+    value: ${{ steps.setup.outputs.retention_days }}
 
 runs:
   using: composite
@@ -28,38 +34,14 @@ runs:
       with:
         node-version: "22"
 
-    - name: Download Semantic runtime
-      shell: bash
-      run: |
-        set -euo pipefail
-        RUNTIME_URL="https://github.com/TrySemantic/review/releases/download/runtime-v1/semantic-runtime-50404299723.tar.gz"
-        RUNTIME_SHA256="731dc8fe59594de9aa2df17d78a75ce39aaa2f1e02b8b707b64a258c1fbc0ecc"
-        if [[ -z "$RUNTIME_URL" || -z "$RUNTIME_SHA256" || "$RUNTIME_URL" == *"__RUNTIME_"* ]]; then
-          echo "Semantic runtime metadata has not been published for this setup action." >&2
-          exit 1
-        fi
-        DOWNLOAD_DIR="$RUNNER_TEMP/semantic-runtime-download"
-        mkdir -p "$DOWNLOAD_DIR"
-        curl -fsSL --retry 5 --retry-delay 3 -o "$DOWNLOAD_DIR/runtime.tar.gz" "$RUNTIME_URL"
-        printf '%s  %s\n' "$RUNTIME_SHA256" "$DOWNLOAD_DIR/runtime.tar.gz" | sha256sum -c -
-        rm -rf "$RUNNER_TEMP/semantic-runtime"
-        mkdir -p "$RUNNER_TEMP/semantic-runtime"
-        tar -xzf "$DOWNLOAD_DIR/runtime.tar.gz" -C "$RUNNER_TEMP/semantic-runtime"
-
     - name: Authenticate with Semantic (OIDC)
-      id: authenticate
+      id: setup
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
         INPUT_TIER: ${{ inputs.tier }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_RETENTION_DAYS: ${{ inputs.retention-days }}
-        SEMANTIC_RUNTIME_DIR: ${{ runner.temp }}/semantic-runtime
       run: |
         set -euo pipefail
-        node "${SEMANTIC_RUNTIME_DIR}/packages/control-plane/dist/action/cli.js" setup \
-          --tier "$INPUT_TIER" \
-          --fail-on "$INPUT_FAIL_ON" \
-          --retention-days "$INPUT_RETENTION_DAYS" \
-          --runtime-dir "$SEMANTIC_RUNTIME_DIR" \
-          --session-file "$RUNNER_TEMP/semantic/session.json"
+        node "$GITHUB_ACTION_PATH/setup.mjs"

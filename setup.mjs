@@ -1,0 +1,283 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const ACTION_APP_ORIGIN = "https://trysemantic.dev";
+export const SEMANTIC_REVIEW_CHECK_NAME = "Semantic";
+export const DEFAULT_ACTION_RETENTION_DAYS = 14;
+export const MIN_ACTION_RETENTION_DAYS = 1;
+export const MAX_ACTION_RETENTION_DAYS = 90;
+
+const CHECKBOX_PATTERN =
+  /^ {0,3}[-*+] +\[([ xX])\] +Enable Semantic reviews? for this PR[ \t]*$/i;
+
+/**
+ * Parse the per-PR review checkbox while ignoring fenced code, indented code,
+ * block quotes, and HTML comments. Missing checkbox means enabled.
+ */
+export function parseSemanticReviewEnabled(body) {
+  if (!body) return true;
+  const lines = String(body).replace(/\r\n?/g, "\n").split("\n");
+  let fence = null;
+  let inComment = false;
+  for (const line of lines) {
+    if (inComment) {
+      if (line.includes("-->")) inComment = false;
+      continue;
+    }
+    if (line.includes("<!--")) {
+      if (!line.includes("-->")) inComment = true;
+      continue;
+    }
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (
+        fenceMatch &&
+        fenceMatch[1][0] === fence.char &&
+        fenceMatch[1].length >= fence.length
+      ) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fenceMatch) {
+      fence = { char: fenceMatch[1][0], length: fenceMatch[1].length };
+      continue;
+    }
+    const match = CHECKBOX_PATTERN.exec(line);
+    if (match) return match[1].toLowerCase() === "x";
+  }
+  return true;
+}
+
+export function decideActionReviewFromEvent(event) {
+  const pr = event?.pull_request;
+  const repositoryFullName = event?.repository?.full_name;
+  const headRepository = pr?.head?.repo?.full_name;
+  if (!pr || !repositoryFullName || headRepository !== repositoryFullName) {
+    return { shouldRun: false, reason: "fork_or_unsupported" };
+  }
+  if (!parseSemanticReviewEnabled(pr.body ?? "")) {
+    return { shouldRun: false, reason: "disabled" };
+  }
+  if (event.action === "edited") {
+    const previousBody = event.changes?.body?.from;
+    if (previousBody === undefined) {
+      return { shouldRun: false, reason: "edited_without_body_change" };
+    }
+    if (parseSemanticReviewEnabled(previousBody)) {
+      return { shouldRun: false, reason: "edited_already_enabled" };
+    }
+  }
+  return { shouldRun: true, reason: "enabled" };
+}
+
+export async function findExistingSemanticReviewCheckRun({
+  owner,
+  repo,
+  headSha,
+  githubToken,
+  fetchImpl = fetch,
+}) {
+  if (!githubToken) return null;
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(headSha)}/check-runs?check_name=${encodeURIComponent(SEMANTIC_REVIEW_CHECK_NAME)}&per_page=100`;
+  try {
+    const res = await fetchImpl(url, {
+      headers: {
+        Authorization: `Bearer ${githubToken}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "semantic-review-action",
+      },
+    });
+    if (!res.ok) return null;
+    const payload = await res.json();
+    const existing = (payload.check_runs ?? []).find(
+      (run) =>
+        run.name === SEMANTIC_REVIEW_CHECK_NAME &&
+        (!run.head_sha || run.head_sha === headSha),
+    );
+    return existing ? { id: existing.id } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseInputs(env) {
+  const tier = String(
+    env.INPUT_TIER ?? env.SEMANTIC_TIER ?? "balanced",
+  ).trim().toLowerCase();
+  if (!["fast", "balanced", "deep"].includes(tier)) {
+    throw new Error(`Invalid tier: ${env.INPUT_TIER ?? env.SEMANTIC_TIER ?? ""}`);
+  }
+  const failOnRaw = String(
+    env.INPUT_FAIL_ON ?? env.SEMANTIC_FAIL_ON ?? "",
+  ).trim().toLowerCase();
+  if (failOnRaw && failOnRaw !== "high" && failOnRaw !== "medium") {
+    throw new Error(`Invalid fail-on value: ${env.INPUT_FAIL_ON}. Expected high or medium.`);
+  }
+  const retentionRaw = String(
+    env.INPUT_RETENTION_DAYS ??
+      env.SEMANTIC_RETENTION_DAYS ??
+      DEFAULT_ACTION_RETENTION_DAYS,
+  ).trim();
+  if (!/^\d+$/.test(retentionRaw)) {
+    throw new Error(`Invalid retention-days: ${retentionRaw}. Expected an integer from 1 to 90.`);
+  }
+  const retentionDays = Number.parseInt(retentionRaw, 10);
+  if (retentionDays < MIN_ACTION_RETENTION_DAYS || retentionDays > MAX_ACTION_RETENTION_DAYS) {
+    throw new Error(`Invalid retention-days: ${retentionRaw}. Expected an integer from 1 to 90.`);
+  }
+  return { tier, failOn: failOnRaw || undefined, retentionDays };
+}
+
+function appendFileLines(filePath, lines) {
+  if (!filePath || lines.length === 0) return;
+  fs.appendFileSync(filePath, `${lines.join("\n")}\n`, "utf8");
+}
+
+function writeOutputs(env, outputs) {
+  appendFileLines(
+    env.GITHUB_OUTPUT,
+    Object.entries(outputs).map(([key, value]) => `${key}=${String(value).replace(/\r?\n/g, " ")}`),
+  );
+}
+
+function maskSecret(env, value) {
+  if (env.GITHUB_ACTIONS === "true") {
+    process.stdout.write(`::add-mask::${value}\n`);
+  }
+}
+
+export async function fetchOidcJwt({ env = process.env, fetchImpl = fetch } = {}) {
+  const requestUrl = env.ACTIONS_ID_TOKEN_REQUEST_URL?.trim();
+  const requestToken = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN?.trim();
+  if (!requestUrl || !requestToken) {
+    throw new Error("Semantic setup requires GitHub OIDC permissions: id-token: write.");
+  }
+  const url = new URL(requestUrl);
+  url.searchParams.set("audience", ACTION_APP_ORIGIN);
+  const res = await fetchImpl(url, {
+    headers: {
+      Authorization: `Bearer ${requestToken}`,
+      Accept: "application/json",
+      "User-Agent": "semantic-review-action",
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Failed to request GitHub OIDC token (${res.status}): ${text.slice(0, 300)}`);
+  }
+  const payload = await res.json();
+  if (typeof payload.value !== "string" || payload.value.length === 0) {
+    throw new Error("GitHub OIDC response did not contain a token");
+  }
+  return payload.value;
+}
+
+export async function mintActionToken({ tier, env = process.env, fetchImpl = fetch }) {
+  const oidcJwt = await fetchOidcJwt({ env, fetchImpl });
+  const res = await fetchImpl(`${ACTION_APP_ORIGIN}/api/v1/action/token`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${oidcJwt}`,
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "User-Agent": "semantic-review-action",
+    },
+    body: JSON.stringify({ tier }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Semantic token exchange failed (${res.status}): ${text.slice(0, 300)}`);
+  }
+  const payload = await res.json();
+  if (typeof payload.key !== "string" || payload.key.length === 0) {
+    throw new Error("Semantic token exchange did not return an OpenRouter key");
+  }
+  return {
+    key: payload.key,
+    creditsCharged:
+      typeof payload.creditsCharged === "number" ? payload.creditsCharged : undefined,
+    creditBalance:
+      typeof payload.creditBalance === "number" ? payload.creditBalance : undefined,
+  };
+}
+
+export async function runSetup(env = process.env, fetchImpl = fetch) {
+  const { tier, failOn, retentionDays } = parseInputs(env);
+  const eventPath = env.GITHUB_EVENT_PATH?.trim();
+  if (!eventPath || !fs.existsSync(eventPath)) {
+    throw new Error("Semantic setup requires a GitHub pull_request event payload.");
+  }
+  const event = JSON.parse(fs.readFileSync(eventPath, "utf8"));
+  const decision = decideActionReviewFromEvent(event);
+  if (!decision.shouldRun) {
+    writeOutputs(env, {
+      review_enabled: "false",
+      session_b64: "",
+      retention_days: String(retentionDays),
+    });
+    process.stdout.write(`Semantic review skipped: ${decision.reason}\n`);
+    return { enabled: false, reason: decision.reason };
+  }
+
+  const pr = event.pull_request;
+  const [owner, repo] = event.repository.full_name.split("/", 2);
+  const existing = await findExistingSemanticReviewCheckRun({
+    owner,
+    repo,
+    headSha: pr.head.sha,
+    githubToken: env.GITHUB_TOKEN,
+    fetchImpl,
+  });
+  if (existing) {
+    writeOutputs(env, {
+      review_enabled: "false",
+      session_b64: "",
+      retention_days: String(retentionDays),
+    });
+    process.stdout.write(`Semantic review skipped: already_reviewed (check run ${existing.id})\n`);
+    return { enabled: false, reason: "already_reviewed" };
+  }
+
+  const minted = await mintActionToken({ tier, env, fetchImpl });
+  const session = {
+    version: 1,
+    appOrigin: ACTION_APP_ORIGIN,
+    openrouterApiKey: minted.key,
+    tier,
+    ...(failOn ? { failOn } : {}),
+    retentionDays,
+  };
+  const sessionB64 = Buffer.from(JSON.stringify(session), "utf8").toString("base64");
+  maskSecret(env, minted.key);
+  maskSecret(env, sessionB64);
+  writeOutputs(env, {
+    review_enabled: "true",
+    session_b64: sessionB64,
+    retention_days: String(retentionDays),
+  });
+  const creditSummary =
+    minted.creditsCharged !== undefined
+      ? `, credits charged: ${minted.creditsCharged}${minted.creditBalance !== undefined ? `, remaining: ${minted.creditBalance}` : ""}`
+      : "";
+  process.stdout.write(`Semantic setup complete (tier: ${tier}${creditSummary})\n`);
+  return {
+    enabled: true,
+    tier,
+    sessionB64,
+    creditsCharged: minted.creditsCharged,
+  };
+}
+
+const invokedPath = process.argv[1]
+  ? fileURLToPath(new URL(`file://${path.resolve(process.argv[1])}`))
+  : "";
+if (invokedPath === fileURLToPath(import.meta.url)) {
+  runSetup().catch((error) => {
+    process.stderr.write(`::error::${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  });
+}

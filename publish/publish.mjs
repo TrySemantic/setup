@@ -11,8 +11,7 @@ const TIERS = new Set(["fast", "balanced", "deep"]);
 const CONCLUSIONS = new Set(["success", "neutral", "action_required"]);
 const SHA_PATTERN = /^[0-9a-f]{7,64}$/i;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function requireString(value, field, { min = 0, max = Number.POSITIVE_INFINITY } = {}) {
   if (typeof value !== "string" || value.length < min || value.length > max) {
@@ -333,7 +332,8 @@ function appendOutputs(outputPath, outputs) {
 }
 
 export async function runPublish(env = process.env, fetchImpl = fetch) {
-  const metadataPathRaw = env.INPUT_METADATA_PATH?.trim() || env.SEMANTIC_REVIEW_METADATA_PATH?.trim();
+  const metadataPathRaw =
+    env.INPUT_METADATA_PATH?.trim() || env.SEMANTIC_REVIEW_METADATA_PATH?.trim();
   if (!metadataPathRaw) {
     throw new Error("Semantic publish requires metadata-path input.");
   }

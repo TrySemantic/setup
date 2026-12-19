@@ -213,6 +213,9 @@ async function verifyArtifact({
     throw new Error(`Failed to load review artifact (${res.status}): ${text.slice(0, 300)}`);
   }
   const artifact = await res.json();
+  if (typeof artifact?.id === "number" && artifact.id !== artifactId) {
+    throw new Error("Semantic review artifact ID does not match the requested artifact.");
+  }
   if (artifact?.name !== metadata.artifactName) {
     throw new Error("Semantic review artifact name does not match the uploaded bundle.");
   }
@@ -220,14 +223,11 @@ async function verifyArtifact({
     throw new Error("Semantic review artifact has expired.");
   }
   const expectedRun = metadata.workflowRunId ?? expectedRunId;
-  const artifactRunId = artifact?.workflow_run?.id;
-  if (
-    expectedRun !== undefined &&
-    artifactRunId !== undefined &&
-    artifactRunId !== null &&
-    Number(artifactRunId) !== expectedRun
-  ) {
-    throw new Error("Semantic review artifact belongs to a different workflow run.");
+  if (expectedRun !== undefined) {
+    const artifactRunId = artifact?.workflow_run?.id;
+    if (typeof artifactRunId !== "number" || artifactRunId !== expectedRun) {
+      throw new Error("Semantic review artifact belongs to a different workflow run.");
+    }
   }
 }
 

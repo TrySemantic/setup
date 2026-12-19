@@ -25,10 +25,6 @@ export function parseSemanticReviewEnabled(body) {
       if (line.includes("-->")) inComment = false;
       continue;
     }
-    if (line.includes("<!--")) {
-      if (!line.includes("-->")) inComment = true;
-      continue;
-    }
     const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
       if (fenceMatch && fenceMatch[1][0] === fence.char && fenceMatch[1].length >= fence.length) {
@@ -38,6 +34,10 @@ export function parseSemanticReviewEnabled(body) {
     }
     if (fenceMatch) {
       fence = { char: fenceMatch[1][0], length: fenceMatch[1].length };
+      continue;
+    }
+    if (line.includes("<!--")) {
+      if (!line.includes("-->")) inComment = true;
       continue;
     }
     const match = CHECKBOX_PATTERN.exec(line);

@@ -211,7 +211,6 @@ export async function runSetup(env = process.env, fetchImpl = fetch) {
   if (!decision.shouldRun) {
     writeOutputs(env, {
       review_enabled: "false",
-      session_b64: "",
       retention_days: String(retentionDays),
     });
     process.stdout.write(`Semantic review skipped: ${decision.reason}\n`);
@@ -230,7 +229,6 @@ export async function runSetup(env = process.env, fetchImpl = fetch) {
   if (existing) {
     writeOutputs(env, {
       review_enabled: "false",
-      session_b64: "",
       retention_days: String(retentionDays),
     });
     process.stdout.write(`Semantic review skipped: already_reviewed (check run ${existing.id})\n`);
@@ -238,6 +236,10 @@ export async function runSetup(env = process.env, fetchImpl = fetch) {
   }
 
   const minted = await mintActionToken({ tier, env, fetchImpl });
+  const runnerTemp = env.RUNNER_TEMP?.trim();
+  if (!runnerTemp) {
+    throw new Error("Semantic setup requires RUNNER_TEMP.");
+  }
   const session = {
     version: 1,
     appOrigin: ACTION_APP_ORIGIN,
@@ -246,12 +248,18 @@ export async function runSetup(env = process.env, fetchImpl = fetch) {
     ...(failOn ? { failOn } : {}),
     retentionDays,
   };
-  const sessionB64 = Buffer.from(JSON.stringify(session), "utf8").toString("base64");
+  const sessionFile = path.join(runnerTemp, "semantic", "session.json");
+  fs.mkdirSync(path.dirname(sessionFile), { recursive: true, mode: 0o700 });
+  fs.chmodSync(path.dirname(sessionFile), 0o700);
+  fs.writeFileSync(sessionFile, JSON.stringify(session), { encoding: "utf8", mode: 0o600 });
+  fs.chmodSync(sessionFile, 0o600);
   maskSecret(env, minted.key);
-  maskSecret(env, sessionB64);
+  appendFileLines(env.GITHUB_ENV, [
+    `SEMANTIC_SESSION_FILE=${sessionFile}`,
+    `SEMANTIC_ARTIFACT_RETENTION_DAYS=${retentionDays}`,
+  ]);
   writeOutputs(env, {
     review_enabled: "true",
-    session_b64: sessionB64,
     retention_days: String(retentionDays),
   });
   const creditSummary =
@@ -262,7 +270,7 @@ export async function runSetup(env = process.env, fetchImpl = fetch) {
   return {
     enabled: true,
     tier,
-    sessionB64,
+    sessionFile,
     creditsCharged: minted.creditsCharged,
   };
 }

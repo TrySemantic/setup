@@ -19,9 +19,6 @@ outputs:
   review_enabled:
     description: "true when setup minted a review session; false when reviews are disabled or already reviewed."
     value: ${{ steps.setup.outputs.review_enabled }}
-  session_b64:
-    description: Base64-encoded private session JSON passed to the isolated review job.
-    value: ${{ steps.setup.outputs.session_b64 }}
   retention_days:
     description: Artifact retention days configured for this run.
     value: ${{ steps.setup.outputs.retention_days }}

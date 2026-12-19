@@ -18,6 +18,6 @@ jobs:
       contents: read
       id-token: write
       pull-requests: write
-    uses: TrySemantic/setup/.github/workflows/semantic.yml@6dff1d9183592ea604d7ad27e084b9a61a4dc23d
+    uses: TrySemantic/setup/.github/workflows/semantic.yml@920127616ed1a151e9a812724c68ad71b32f13b4
     with:
       tier: balanced

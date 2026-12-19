@@ -195,8 +195,25 @@ export async function mintActionToken({ tier, env = process.env, fetchImpl = fet
   if (typeof payload.key !== "string" || payload.key.length === 0) {
     throw new Error("Semantic token exchange did not return an OpenRouter key");
   }
+  const runtime = payload.runtime;
+  if (
+    !runtime ||
+    typeof runtime !== "object" ||
+    typeof runtime.sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(runtime.sha256) ||
+    typeof runtime.lease !== "string" ||
+    runtime.lease.length < 20 ||
+    typeof runtime.expiresAt !== "string"
+  ) {
+    throw new Error("Semantic token exchange did not return a runtime lease");
+  }
   return {
     key: payload.key,
+    runtime: {
+      sha256: runtime.sha256.toLowerCase(),
+      lease: runtime.lease,
+      expiresAt: runtime.expiresAt,
+    },
     creditsCharged: typeof payload.creditsCharged === "number" ? payload.creditsCharged : undefined,
     creditBalance: typeof payload.creditBalance === "number" ? payload.creditBalance : undefined,
   };
@@ -231,6 +248,7 @@ export async function runSetup(env = process.env, fetchImpl = fetch) {
     tier,
     ...(failOn ? { failOn } : {}),
     retentionDays,
+    runtime: minted.runtime,
   };
   const sessionDir = path.join(runnerTemp, "semantic");
   const sessionFile = path.join(sessionDir, "session.json.enc");

@@ -24,7 +24,7 @@ jobs:
       session_artifact_id: ${{ steps.semantic_setup.outputs.session_artifact_id }}
     steps:
       - id: semantic_setup
-        uses: TrySemantic/setup@f6a66a2cd9f0757d4ade939a578f407ae5665f39
+        uses: TrySemantic/setup@a7b605970288be74021a5872c302ce350dd4c47e
         with:
           tier: balanced
 
@@ -89,7 +89,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Publish Semantic check run and PR link
-        uses: TrySemantic/setup/publish@f6a66a2cd9f0757d4ade939a578f407ae5665f39
+        uses: TrySemantic/setup/publish@a7b605970288be74021a5872c302ce350dd4c47e
         with:
           metadata-path: ${{ runner.temp }}/semantic-metadata/check-run-meta.json
           artifact-id: ${{ needs.review.outputs.artifact_id }}

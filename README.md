@@ -2,9 +2,9 @@
 
 Semantic reviews pull requests on your GitHub-hosted runner. The workflow runs setup, review, and publishing in separate jobs so a compromised review update cannot write to the repository, publish GitHub checks, or edit the pull request on its own:
 
-- `TrySemantic/setup@f6a66a2cd9f0757d4ade939a578f407ae5665f39` runs in an isolated setup job with only `id-token: write` and no repository permissions or repository token. It checks the fork guard and PR checkbox, authenticates with GitHub OIDC, charges the workspace credit cost for the requested tier, and encrypts the short-lived OpenRouter session as an artifact with a fresh per-run AES-256-GCM key. The setup job cannot check out or read repository contents while unfenced, and the OpenRouter key is never exposed in job outputs or logs.
+- `TrySemantic/setup@a7b605970288be74021a5872c302ce350dd4c47e` runs in an isolated setup job with only `id-token: write` and no repository permissions or repository token. It checks the fork guard and PR checkbox, authenticates with GitHub OIDC, charges the workspace credit cost for the requested tier, and encrypts the short-lived OpenRouter session as an artifact with a fresh per-run AES-256-GCM key. The setup job cannot check out or read repository contents while unfenced, and the OpenRouter key is never exposed in job outputs or logs.
 - `TrySemantic/review@v1` runs in the read-only review job after setup. The job has `contents: read`, `checks: read`, and `actions: read` only, with no `id-token` and no write token. It downloads the encrypted session artifact and the ephemeral decrypt key from setup, checks out the PR, runs Fence, then the mutable review step decrypts the session inside Fence, downloads the checksum-verified runtime inside Fence, runs the review, and uploads the encrypted bundle plus review metadata as artifacts.
-- `TrySemantic/setup/publish@f6a66a2cd9f0757d4ade939a578f407ae5665f39` runs in a separate publish job with only `actions: read`, `checks: write`, and `pull-requests: write`. It downloads the metadata artifact, checks it against the pull request event and commit SHAs, and publishes the Semantic check run and `Review with Semantic` link.
+- `TrySemantic/setup/publish@a7b605970288be74021a5872c302ce350dd4c47e` runs in a separate publish job with only `actions: read`, `checks: write`, and `pull-requests: write`. It downloads the metadata artifact, checks it against the pull request event and commit SHAs, and publishes the Semantic check run and `Review with Semantic` link.
 
 The setup and publisher actions are pinned static commits. `TrySemantic/review@v1` and its runtime release are updated by Semantic releases so review behavior and models can improve without editing your workflow.
 
@@ -41,7 +41,7 @@ jobs:
       session_artifact_id: ${{ steps.semantic_setup.outputs.session_artifact_id }}
     steps:
       - id: semantic_setup
-        uses: TrySemantic/setup@f6a66a2cd9f0757d4ade939a578f407ae5665f39
+        uses: TrySemantic/setup@a7b605970288be74021a5872c302ce350dd4c47e
         with:
           tier: balanced
 
@@ -106,7 +106,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Publish Semantic check run and PR link
-        uses: TrySemantic/setup/publish@f6a66a2cd9f0757d4ade939a578f407ae5665f39
+        uses: TrySemantic/setup/publish@a7b605970288be74021a5872c302ce350dd4c47e
         with:
           metadata-path: ${{ runner.temp }}/semantic-metadata/check-run-meta.json
           artifact-id: ${{ needs.review.outputs.artifact_id }}

@@ -1,5 +1,5 @@
 name: Semantic Setup
-description: Check PR review enablement, authenticate with GitHub OIDC, and mint a short-lived review session.
+description: Check PR review enablement, authenticate with GitHub OIDC, and mint an encrypted short-lived review session.
 
 inputs:
   tier:
@@ -22,6 +22,12 @@ outputs:
   retention_days:
     description: Artifact retention days configured for this run.
     value: ${{ steps.setup.outputs.retention_days }}
+  session_key:
+    description: Ephemeral single-use key that decrypts the session artifact for the review job. It contains no provider key.
+    value: ${{ steps.setup.outputs.session_key }}
+  session_artifact_id:
+    description: GitHub Actions artifact ID for the encrypted session.
+    value: ${{ steps.upload_session.outputs.artifact-id }}
 
 runs:
   using: composite
@@ -35,10 +41,20 @@ runs:
       id: setup
       shell: bash
       env:
-        GITHUB_TOKEN: ${{ github.token }}
         INPUT_TIER: ${{ inputs.tier }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_RETENTION_DAYS: ${{ inputs.retention-days }}
       run: |
         set -euo pipefail
         node "$GITHUB_ACTION_PATH/setup.mjs"
+
+    - name: Upload encrypted Semantic session
+      id: upload_session
+      if: ${{ steps.setup.outputs.review_enabled == 'true' }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: semantic-session-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ steps.setup.outputs.session_path }}
+        if-no-files-found: error
+        retention-days: 1
+        compression-level: 0

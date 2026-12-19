@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,7 @@ export const SEMANTIC_REVIEW_CHECK_NAME = "Semantic";
 export const DEFAULT_ACTION_RETENTION_DAYS = 14;
 export const MIN_ACTION_RETENTION_DAYS = 1;
 export const MAX_ACTION_RETENTION_DAYS = 90;
+export const ACTION_SESSION_ENVELOPE_AAD = "semantic-action-session:v1";
 
 const CHECKBOX_PATTERN = /^ {0,3}[-*+] +\[([ xX])\] +Enable Semantic reviews? for this PR[ \t]*$/i;
 const FENCE_OPEN_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
@@ -217,24 +219,6 @@ export async function runSetup(env = process.env, fetchImpl = fetch) {
     return { enabled: false, reason: decision.reason };
   }
 
-  const pr = event.pull_request;
-  const [owner, repo] = event.repository.full_name.split("/", 2);
-  const existing = await findExistingSemanticReviewCheckRun({
-    owner,
-    repo,
-    headSha: pr.head.sha,
-    githubToken: env.GITHUB_TOKEN,
-    fetchImpl,
-  });
-  if (existing) {
-    writeOutputs(env, {
-      review_enabled: "false",
-      retention_days: String(retentionDays),
-    });
-    process.stdout.write(`Semantic review skipped: already_reviewed (check run ${existing.id})\n`);
-    return { enabled: false, reason: "already_reviewed" };
-  }
-
   const minted = await mintActionToken({ tier, env, fetchImpl });
   const runnerTemp = env.RUNNER_TEMP?.trim();
   if (!runnerTemp) {
@@ -248,19 +232,32 @@ export async function runSetup(env = process.env, fetchImpl = fetch) {
     ...(failOn ? { failOn } : {}),
     retentionDays,
   };
-  const sessionFile = path.join(runnerTemp, "semantic", "session.json");
-  fs.mkdirSync(path.dirname(sessionFile), { recursive: true, mode: 0o700 });
-  fs.chmodSync(path.dirname(sessionFile), 0o700);
-  fs.writeFileSync(sessionFile, JSON.stringify(session), { encoding: "utf8", mode: 0o600 });
+  const sessionDir = path.join(runnerTemp, "semantic");
+  const sessionFile = path.join(sessionDir, "session.json.enc");
+  const sessionKey = crypto.randomBytes(32);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", sessionKey, iv);
+  cipher.setAAD(Buffer.from(ACTION_SESSION_ENVELOPE_AAD, "utf8"));
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify(session), "utf8"),
+    cipher.final(),
+  ]);
+  const envelope = {
+    v: 1,
+    iv: iv.toString("base64"),
+    authTag: cipher.getAuthTag().toString("base64"),
+    ciphertext: ciphertext.toString("base64"),
+  };
+  fs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(sessionDir, 0o700);
+  fs.writeFileSync(sessionFile, JSON.stringify(envelope), { encoding: "utf8", mode: 0o600 });
   fs.chmodSync(sessionFile, 0o600);
   maskSecret(env, minted.key);
-  appendFileLines(env.GITHUB_ENV, [
-    `SEMANTIC_SESSION_FILE=${sessionFile}`,
-    `SEMANTIC_ARTIFACT_RETENTION_DAYS=${retentionDays}`,
-  ]);
   writeOutputs(env, {
     review_enabled: "true",
     retention_days: String(retentionDays),
+    session_key: sessionKey.toString("base64url"),
+    session_path: sessionFile,
   });
   const creditSummary =
     minted.creditsCharged !== undefined

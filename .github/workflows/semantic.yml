@@ -35,7 +35,7 @@ jobs:
       session_artifact_id: ${{ steps.semantic_setup.outputs.session_artifact_id }}
     steps:
       - id: semantic_setup
-        uses: TrySemantic/setup@1598eff6a104dcab473c806eba4b45d9e5892f67
+        uses: TrySemantic/setup@b2898b0fab83d16c6cef49a1c5627e346f65e9bb
         with:
           tier: ${{ inputs.tier }}
           fail-on: ${{ inputs.fail-on }}
@@ -71,7 +71,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Fetch Semantic runtime
-        uses: TrySemantic/setup/fetch-runtime@1598eff6a104dcab473c806eba4b45d9e5892f67
+        uses: TrySemantic/setup/fetch-runtime@b2898b0fab83d16c6cef49a1c5627e346f65e9bb
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -89,7 +89,7 @@ jobs:
             release-assets.githubusercontent.com
 
       - id: semantic_review
-        uses: TrySemantic/setup/review@1598eff6a104dcab473c806eba4b45d9e5892f67
+        uses: TrySemantic/setup/review@b2898b0fab83d16c6cef49a1c5627e346f65e9bb
 
   publish:
     needs: [setup, review]
@@ -110,7 +110,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Publish Semantic check run and PR link
-        uses: TrySemantic/setup/publish@1598eff6a104dcab473c806eba4b45d9e5892f67
+        uses: TrySemantic/setup/publish@b2898b0fab83d16c6cef49a1c5627e346f65e9bb
         with:
           metadata-path: ${{ runner.temp }}/semantic-metadata/check-run-meta.json
           artifact-id: ${{ needs.review.outputs.artifact_id }}

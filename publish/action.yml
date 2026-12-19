@@ -1,0 +1,32 @@
+name: Semantic Publish
+description: Validate Semantic review metadata and publish its check run and pull request link with a pinned, write-scoped action.
+
+inputs:
+  metadata-path:
+    description: Path to the check-run-meta.json file downloaded from the review job.
+    required: true
+  artifact-id:
+    description: GitHub Actions artifact ID for the encrypted review bundle.
+    required: true
+
+outputs:
+  check_run_id:
+    description: GitHub check run ID created for this review.
+    value: ${{ steps.publish.outputs.check_run_id }}
+  review_url:
+    description: Semantic interactive review URL.
+    value: ${{ steps.publish.outputs.review_url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Publish Semantic check run and PR link
+      id: publish
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        INPUT_METADATA_PATH: ${{ inputs.metadata-path }}
+        INPUT_ARTIFACT_ID: ${{ inputs.artifact-id }}
+      run: |
+        set -euo pipefail
+        node "$GITHUB_ACTION_PATH/publish.mjs"

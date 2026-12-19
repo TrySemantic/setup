@@ -10,6 +10,8 @@ export const MIN_ACTION_RETENTION_DAYS = 1;
 export const MAX_ACTION_RETENTION_DAYS = 90;
 
 const CHECKBOX_PATTERN = /^ {0,3}[-*+] +\[([ xX])\] +Enable Semantic reviews? for this PR[ \t]*$/i;
+const FENCE_OPEN_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE_CLOSE_PATTERN = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 /**
  * Parse the per-PR review checkbox while ignoring fenced code, indented code,
@@ -25,15 +27,18 @@ export function parseSemanticReviewEnabled(body) {
       if (line.includes("-->")) inComment = false;
       continue;
     }
-    const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    const fenceOpen = FENCE_OPEN_PATTERN.exec(line)?.[1];
+    const fenceClose = FENCE_CLOSE_PATTERN.exec(line)?.[1];
     if (fence) {
-      if (fenceMatch && fenceMatch[1][0] === fence.char && fenceMatch[1].length >= fence.length) {
+      const closingChar = fenceClose?.[0];
+      if (fenceClose && closingChar === fence.char && fenceClose.length >= fence.length) {
         fence = null;
       }
       continue;
     }
-    if (fenceMatch) {
-      fence = { char: fenceMatch[1][0], length: fenceMatch[1].length };
+    const openingChar = fenceOpen?.[0];
+    if (fenceOpen && openingChar) {
+      fence = { char: openingChar, length: fenceOpen.length };
       continue;
     }
     if (line.includes("<!--")) {

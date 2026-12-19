@@ -213,7 +213,7 @@ async function verifyArtifact({
     throw new Error(`Failed to load review artifact (${res.status}): ${text.slice(0, 300)}`);
   }
   const artifact = await res.json();
-  if (typeof artifact?.id === "number" && artifact.id !== artifactId) {
+  if (typeof artifact?.id !== "number" || artifact.id !== artifactId) {
     throw new Error("Semantic review artifact ID does not match the requested artifact.");
   }
   if (artifact?.name !== metadata.artifactName) {
@@ -222,12 +222,13 @@ async function verifyArtifact({
   if (artifact?.expired === true) {
     throw new Error("Semantic review artifact has expired.");
   }
+  if (artifact?.expired !== false) {
+    throw new Error("GitHub did not return a valid artifact status.");
+  }
   const expectedRun = metadata.workflowRunId ?? expectedRunId;
-  if (expectedRun !== undefined) {
-    const artifactRunId = artifact?.workflow_run?.id;
-    if (typeof artifactRunId !== "number" || artifactRunId !== expectedRun) {
-      throw new Error("Semantic review artifact belongs to a different workflow run.");
-    }
+  const artifactRunId = artifact?.workflow_run?.id;
+  if (typeof artifactRunId !== "number" || artifactRunId !== expectedRun) {
+    throw new Error("Semantic review artifact belongs to a different workflow run.");
   }
 }
 
@@ -245,6 +246,9 @@ export async function publishReview({
   }
   const metadata = validateMetadata(rawMetadata);
   const expectedRunId = getExpectedRunId(env);
+  if (expectedRunId === undefined) {
+    throw new Error("Semantic publish requires GITHUB_RUN_ID.");
+  }
   validateEventMatch({ metadata, event, env, expectedRunId });
   const apiBase = (githubApiBaseUrl || DEFAULT_GITHUB_API_BASE_URL).replace(/\/+$/, "");
   await verifyArtifact({

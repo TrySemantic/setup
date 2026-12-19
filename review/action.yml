@@ -1,0 +1,69 @@
+name: Semantic Review
+description: Run a read-only Semantic review on the pinned runtime and upload its encrypted bundle and metadata.
+
+outputs:
+  artifact_id:
+    description: GitHub Actions artifact ID for the encrypted review bundle.
+    value: ${{ steps.upload.outputs['artifact-id'] }}
+  metadata_artifact_id:
+    description: GitHub Actions artifact ID for the unpublished review metadata.
+    value: ${{ steps.upload_metadata.outputs['artifact-id'] }}
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare Semantic session
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ -z "${SEMANTIC_SESSION_KEY:-}" ]]; then
+          echo "Semantic session key is not configured. Run the pinned Semantic workflow first." >&2
+          exit 1
+        fi
+        if [[ ! -f "$RUNNER_TEMP/semantic-session/session.json.enc" ]]; then
+          echo "Encrypted Semantic session is not configured. Run the pinned Semantic workflow first." >&2
+          exit 1
+        fi
+        if [[ -z "${SEMANTIC_RUNTIME_DIR:-}" || ! -d "${SEMANTIC_RUNTIME_DIR}" ]]; then
+          echo "Semantic runtime is not configured. Run the pinned runtime fetcher first." >&2
+          exit 1
+        fi
+        if [[ ! "${SEMANTIC_ARTIFACT_RETENTION_DAYS:-}" =~ ^[0-9]+$ ]]; then
+          echo "Semantic artifact retention days must be an integer from 1 to 90." >&2
+          exit 1
+        fi
+        if (( 10#${SEMANTIC_ARTIFACT_RETENTION_DAYS} < 1 || 10#${SEMANTIC_ARTIFACT_RETENTION_DAYS} > 90 )); then
+          echo "Semantic artifact retention days must be an integer from 1 to 90." >&2
+          exit 1
+        fi
+
+    - name: Run Semantic review
+      id: review
+      shell: bash
+      run: |
+        set -euo pipefail
+        node "${SEMANTIC_RUNTIME_DIR}/packages/control-plane/dist/action/cli.js" review \
+          --encrypted-session "$RUNNER_TEMP/semantic-session/session.json.enc" \
+          --session-file "$RUNNER_TEMP/semantic/session.json" \
+          --repo-dir "$GITHUB_WORKSPACE" \
+          --output-dir "$RUNNER_TEMP/semantic-review"
+
+    - name: Upload encrypted review artifact
+      id: upload
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: ${{ steps.review.outputs.artifact-name }}
+        path: ${{ steps.review.outputs.bundle-path }}
+        if-no-files-found: error
+        retention-days: ${{ env.SEMANTIC_ARTIFACT_RETENTION_DAYS }}
+        compression-level: 0
+
+    - name: Upload review metadata
+      id: upload_metadata
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: semantic-review-metadata-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ steps.review.outputs.metadata-path }}
+        if-no-files-found: error
+        retention-days: ${{ env.SEMANTIC_ARTIFACT_RETENTION_DAYS }}
+        compression-level: 0

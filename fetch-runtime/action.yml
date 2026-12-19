@@ -1,0 +1,13 @@
+name: Semantic Fetch Runtime
+description: Decrypt the session handoff in memory and fetch the checksum-verified Semantic runtime bundle.
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch checksum-verified Semantic runtime
+      shell: bash
+      env:
+        SEMANTIC_SESSION_KEY: ${{ env.SEMANTIC_SESSION_KEY }}
+      run: |
+        set -euo pipefail
+        node "$GITHUB_ACTION_PATH/fetch-runtime.mjs"

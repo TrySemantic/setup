@@ -9,8 +9,7 @@ export const DEFAULT_ACTION_RETENTION_DAYS = 14;
 export const MIN_ACTION_RETENTION_DAYS = 1;
 export const MAX_ACTION_RETENTION_DAYS = 90;
 
-const CHECKBOX_PATTERN =
-  /^ {0,3}[-*+] +\[([ xX])\] +Enable Semantic reviews? for this PR[ \t]*$/i;
+const CHECKBOX_PATTERN = /^ {0,3}[-*+] +\[([ xX])\] +Enable Semantic reviews? for this PR[ \t]*$/i;
 
 /**
  * Parse the per-PR review checkbox while ignoring fenced code, indented code,
@@ -32,11 +31,7 @@ export function parseSemanticReviewEnabled(body) {
     }
     const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
-      if (
-        fenceMatch &&
-        fenceMatch[1][0] === fence.char &&
-        fenceMatch[1].length >= fence.length
-      ) {
+      if (fenceMatch && fenceMatch[1][0] === fence.char && fenceMatch[1].length >= fence.length) {
         fence = null;
       }
       continue;
@@ -95,8 +90,7 @@ export async function findExistingSemanticReviewCheckRun({
     const payload = await res.json();
     const existing = (payload.check_runs ?? []).find(
       (run) =>
-        run.name === SEMANTIC_REVIEW_CHECK_NAME &&
-        (!run.head_sha || run.head_sha === headSha),
+        run.name === SEMANTIC_REVIEW_CHECK_NAME && (!run.head_sha || run.head_sha === headSha),
     );
     return existing ? { id: existing.id } : null;
   } catch {
@@ -105,22 +99,20 @@ export async function findExistingSemanticReviewCheckRun({
 }
 
 export function parseInputs(env) {
-  const tier = String(
-    env.INPUT_TIER ?? env.SEMANTIC_TIER ?? "balanced",
-  ).trim().toLowerCase();
+  const tier = String(env.INPUT_TIER ?? env.SEMANTIC_TIER ?? "balanced")
+    .trim()
+    .toLowerCase();
   if (!["fast", "balanced", "deep"].includes(tier)) {
     throw new Error(`Invalid tier: ${env.INPUT_TIER ?? env.SEMANTIC_TIER ?? ""}`);
   }
-  const failOnRaw = String(
-    env.INPUT_FAIL_ON ?? env.SEMANTIC_FAIL_ON ?? "",
-  ).trim().toLowerCase();
+  const failOnRaw = String(env.INPUT_FAIL_ON ?? env.SEMANTIC_FAIL_ON ?? "")
+    .trim()
+    .toLowerCase();
   if (failOnRaw && failOnRaw !== "high" && failOnRaw !== "medium") {
     throw new Error(`Invalid fail-on value: ${env.INPUT_FAIL_ON}. Expected high or medium.`);
   }
   const retentionRaw = String(
-    env.INPUT_RETENTION_DAYS ??
-      env.SEMANTIC_RETENTION_DAYS ??
-      DEFAULT_ACTION_RETENTION_DAYS,
+    env.INPUT_RETENTION_DAYS ?? env.SEMANTIC_RETENTION_DAYS ?? DEFAULT_ACTION_RETENTION_DAYS,
   ).trim();
   if (!/^\d+$/.test(retentionRaw)) {
     throw new Error(`Invalid retention-days: ${retentionRaw}. Expected an integer from 1 to 90.`);
@@ -198,10 +190,8 @@ export async function mintActionToken({ tier, env = process.env, fetchImpl = fet
   }
   return {
     key: payload.key,
-    creditsCharged:
-      typeof payload.creditsCharged === "number" ? payload.creditsCharged : undefined,
-    creditBalance:
-      typeof payload.creditBalance === "number" ? payload.creditBalance : undefined,
+    creditsCharged: typeof payload.creditsCharged === "number" ? payload.creditsCharged : undefined,
+    creditBalance: typeof payload.creditBalance === "number" ? payload.creditBalance : undefined,
   };
 }
 

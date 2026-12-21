@@ -61,7 +61,8 @@ export async function fetchRuntimeBundle({ session, fetchImpl = fetch, nowMs = D
   if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) {
     throw new Error("Semantic runtime lease has expired. Re-run the setup job.");
   }
-  const res = await fetchImpl(`${ACTION_APP_ORIGIN}${ACTION_RUNTIME_PATH}`, {
+  const appOrigin = String(session.appOrigin || ACTION_APP_ORIGIN).replace(/\/+$/, "");
+  const res = await fetchImpl(`${appOrigin}${ACTION_RUNTIME_PATH}`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${grant.lease}`,
@@ -94,9 +95,11 @@ export async function runFetchRuntime(env = process.env, fetchImpl = fetch) {
   if (!runnerTemp) {
     throw new Error("Semantic runtime fetch requires RUNNER_TEMP.");
   }
-  const sessionPath = path.join(runnerTemp, "semantic-session", "session.json.enc");
+  const sameJobSessionPath = path.join(runnerTemp, "semantic", "session.json.enc");
+  const legacySessionPath = path.join(runnerTemp, "semantic-session", "session.json.enc");
+  const sessionPath = fs.existsSync(sameJobSessionPath) ? sameJobSessionPath : legacySessionPath;
   if (!fs.existsSync(sessionPath)) {
-    throw new Error("Encrypted Semantic session was not downloaded.");
+    throw new Error("Encrypted Semantic session was not created.");
   }
   const envelope = JSON.parse(fs.readFileSync(sessionPath, "utf8"));
   const session = decryptSessionEnvelope(envelope, sessionKey);

@@ -74,8 +74,39 @@ export function validateMetadata(raw) {
 export function validatePullRequestEvent(raw) {
   const repository = raw?.repository?.full_name;
   const pr = raw?.pull_request;
+  const dispatchInputs = raw?.inputs;
+  if (
+    !pr &&
+    typeof repository === "string" &&
+    dispatchInputs &&
+    typeof dispatchInputs === "object" &&
+    !Array.isArray(dispatchInputs)
+  ) {
+    const parts = repository.split("/");
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      throw new Error("Invalid repository full_name in workflow_dispatch event.");
+    }
+    const [owner, repo] = parts;
+    const prRaw = dispatchInputs.pr_number ?? dispatchInputs["pr-number"] ?? "";
+    const prText = String(prRaw).trim();
+    if (!/^\d+$/.test(prText)) {
+      throw new Error("Invalid pull request number in workflow_dispatch event.");
+    }
+    const prNumber = Number.parseInt(prText, 10);
+    if (!Number.isSafeInteger(prNumber) || prNumber <= 0) {
+      throw new Error("Invalid pull request number in workflow_dispatch event.");
+    }
+    const headRepoRaw = dispatchInputs.head_repo ?? dispatchInputs["head-repo"] ?? "";
+    const headRepo = String(headRepoRaw).trim();
+    if (headRepo && headRepo.toLowerCase() !== repository.toLowerCase()) {
+      throw new Error("Semantic publish is disabled for fork pull requests.");
+    }
+    return { repository, owner, repo, prNumber, headSha: "", baseSha: "", workflowDispatch: true };
+  }
   if (typeof repository !== "string" || !pr || typeof pr !== "object") {
-    throw new Error("Semantic publish requires a GitHub pull_request event payload.");
+    throw new Error(
+      "Semantic publish requires a GitHub pull_request or workflow_dispatch event payload.",
+    );
   }
   const parts = repository.split("/");
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
@@ -249,8 +280,39 @@ export async function publishReview({
   if (expectedRunId === undefined) {
     throw new Error("Semantic publish requires GITHUB_RUN_ID.");
   }
-  validateEventMatch({ metadata, event, env, expectedRunId });
   const apiBase = (githubApiBaseUrl || DEFAULT_GITHUB_API_BASE_URL).replace(/\/+$/, "");
+  const repoPath = `${encodeURIComponent(metadata.owner)}/${encodeURIComponent(metadata.repo)}`;
+  let pullData = null;
+  if (event.workflowDispatch) {
+    const dispatchPullRes = await fetchImpl(
+      `${apiBase}/repos/${repoPath}/pulls/${event.prNumber}`,
+      {
+        method: "GET",
+        headers: githubHeaders(githubToken),
+      },
+    );
+    if (!dispatchPullRes.ok) {
+      const textBody = await dispatchPullRes.text().catch(() => "");
+      throw new Error(
+        `Failed to load pull request for workflow_dispatch (${dispatchPullRes.status}): ${textBody.slice(0, 300)}`,
+      );
+    }
+    pullData = await dispatchPullRes.json();
+    const headRepository = pullData?.head?.repo?.full_name;
+    if (typeof headRepository !== "string" || headRepository !== event.repository) {
+      throw new Error("Semantic publish is disabled for fork pull requests.");
+    }
+    const headSha = pullData?.head?.sha;
+    const baseSha = pullData?.base?.sha;
+    if (typeof headSha !== "string" || !SHA_PATTERN.test(headSha)) {
+      throw new Error("Invalid head sha in workflow_dispatch pull request.");
+    }
+    if (typeof baseSha !== "string" || !SHA_PATTERN.test(baseSha)) {
+      throw new Error("Invalid base sha in workflow_dispatch pull request.");
+    }
+    event = { ...event, headSha, baseSha };
+  }
+  validateEventMatch({ metadata, event, env, expectedRunId });
   await verifyArtifact({
     metadata,
     event,
@@ -265,7 +327,6 @@ export async function publishReview({
   const envelope = buildEnvelope(metadata, artifactId);
   const summaryWithLink = `${metadata.summary}\n\n[Open interactive flow review](${detailsUrl})`;
   const text = formatCheckRunText(metadata, envelope);
-  const repoPath = `${encodeURIComponent(metadata.owner)}/${encodeURIComponent(metadata.repo)}`;
 
   const checkRes = await fetchImpl(`${apiBase}/repos/${repoPath}/check-runs`, {
     method: "POST",
@@ -293,17 +354,20 @@ export async function publishReview({
   }
 
   const pullUrl = `${apiBase}/repos/${repoPath}/pulls/${metadata.prNumber}`;
-  const pullRes = await fetchImpl(pullUrl, {
-    method: "GET",
-    headers: githubHeaders(githubToken),
-  });
-  if (!pullRes.ok) {
-    const textBody = await pullRes.text().catch(() => "");
-    throw new Error(
-      `Failed to load pull request description (${pullRes.status}): ${textBody.slice(0, 300)}`,
-    );
+  let pull = pullData;
+  if (!pull) {
+    const pullRes = await fetchImpl(pullUrl, {
+      method: "GET",
+      headers: githubHeaders(githubToken),
+    });
+    if (!pullRes.ok) {
+      const textBody = await pullRes.text().catch(() => "");
+      throw new Error(
+        `Failed to load pull request description (${pullRes.status}): ${textBody.slice(0, 300)}`,
+      );
+    }
+    pull = await pullRes.json();
   }
-  const pull = await pullRes.json();
   const currentBody = pull?.body ?? "";
   const nextBody = appendSemanticReviewLinkToPullBody(currentBody, detailsUrl);
   if (nextBody !== currentBody) {
@@ -347,7 +411,9 @@ export async function runPublish(env = process.env, fetchImpl = fetch) {
   }
   const eventPathRaw = env.GITHUB_EVENT_PATH?.trim();
   if (!eventPathRaw || !fs.existsSync(eventPathRaw)) {
-    throw new Error("Semantic publish requires a GitHub pull_request event payload.");
+    throw new Error(
+      "Semantic publish requires a GitHub pull_request or workflow_dispatch event payload.",
+    );
   }
   const rawMetadata = JSON.parse(fs.readFileSync(metadataPath, "utf8"));
   const rawEvent = JSON.parse(fs.readFileSync(eventPathRaw, "utf8"));

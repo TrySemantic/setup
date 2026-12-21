@@ -53,9 +53,31 @@ export function parseSemanticReviewEnabled(body) {
   return true;
 }
 
+export function parseWorkflowDispatchInputs(event) {
+  const inputs = event?.inputs;
+  if (!inputs || typeof inputs !== "object" || Array.isArray(inputs)) return null;
+  const prRaw = inputs.pr_number ?? inputs["pr-number"] ?? "";
+  const prText = String(prRaw).trim();
+  if (!/^\d+$/.test(prText)) return null;
+  const prNumber = Number.parseInt(prText, 10);
+  if (!Number.isSafeInteger(prNumber) || prNumber <= 0) return null;
+  const headRepoRaw = inputs.head_repo ?? inputs["head-repo"] ?? "";
+  return { prNumber, headRepo: String(headRepoRaw).trim() };
+}
+
 export function decideActionReviewFromEvent(event) {
   const pr = event?.pull_request;
   const repositoryFullName = event?.repository?.full_name;
+  const dispatch = parseWorkflowDispatchInputs(event);
+  if (!pr && dispatch) {
+    if (typeof repositoryFullName !== "string" || !repositoryFullName.includes("/")) {
+      return { shouldRun: false, reason: "fork_or_unsupported" };
+    }
+    if (dispatch.headRepo && dispatch.headRepo.toLowerCase() !== repositoryFullName.toLowerCase()) {
+      return { shouldRun: false, reason: "fork_or_unsupported" };
+    }
+    return { shouldRun: true, reason: "manual_dispatch" };
+  }
   const headRepository = pr?.head?.repo?.full_name;
   if (!pr || !repositoryFullName || headRepository !== repositoryFullName) {
     return { shouldRun: false, reason: "fork_or_unsupported" };
@@ -106,7 +128,7 @@ export async function findExistingSemanticReviewCheckRun({
 }
 
 export function parseInputs(env) {
-  const tier = String(env.INPUT_TIER ?? env.SEMANTIC_TIER ?? "balanced")
+  const tier = String(env.INPUT_TIER ?? env.SEMANTIC_TIER ?? "fast")
     .trim()
     .toLowerCase();
   if (!["fast", "balanced", "deep"].includes(tier)) {
@@ -175,7 +197,13 @@ export async function fetchOidcJwt({ env = process.env, fetchImpl = fetch } = {}
   return payload.value;
 }
 
-export async function mintActionToken({ tier, env = process.env, fetchImpl = fetch }) {
+export async function mintActionToken({
+  tier,
+  changedLines,
+  changedFiles,
+  env = process.env,
+  fetchImpl = fetch,
+}) {
   const oidcJwt = await fetchOidcJwt({ env, fetchImpl });
   const res = await fetchImpl(`${ACTION_APP_ORIGIN}/api/v1/action/token`, {
     method: "POST",
@@ -185,15 +213,56 @@ export async function mintActionToken({ tier, env = process.env, fetchImpl = fet
       "Content-Type": "application/json",
       "User-Agent": "semantic-review-action",
     },
-    body: JSON.stringify({ tier }),
+    body: JSON.stringify({
+      tier,
+      transport: "tunnel",
+      ...(changedLines !== undefined ? { changedLines } : {}),
+      ...(changedFiles !== undefined ? { changedFiles } : {}),
+    }),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
+    if (res.status === 409) {
+      try {
+        const body = JSON.parse(text);
+        if (body?.reason === "auto_review_disabled" || body?.error === "AUTO_REVIEW_DISABLED") {
+          const error = new Error("auto_review_disabled");
+          error.code = "AUTO_REVIEW_DISABLED";
+          throw error;
+        }
+      } catch (error) {
+        if (error?.code === "AUTO_REVIEW_DISABLED") throw error;
+      }
+    }
     throw new Error(`Semantic token exchange failed (${res.status}): ${text.slice(0, 300)}`);
   }
   const payload = await res.json();
-  if (typeof payload.key !== "string" || payload.key.length === 0) {
-    throw new Error("Semantic token exchange did not return an OpenRouter key");
+  const tunnelRaw = payload.tunnel;
+  let tunnel;
+  if (tunnelRaw && typeof tunnelRaw === "object") {
+    if (
+      typeof tunnelRaw.url !== "string" ||
+      !/^wss?:\/\//.test(tunnelRaw.url) ||
+      typeof tunnelRaw.token !== "string" ||
+      tunnelRaw.token.length < 20 ||
+      typeof tunnelRaw.sessionId !== "string" ||
+      typeof tunnelRaw.traceId !== "string" ||
+      typeof tunnelRaw.runId !== "string" ||
+      typeof tunnelRaw.expiresAt !== "string"
+    ) {
+      throw new Error("Semantic token exchange returned an invalid tunnel session");
+    }
+    tunnel = {
+      url: tunnelRaw.url,
+      token: tunnelRaw.token,
+      sessionId: tunnelRaw.sessionId,
+      traceId: tunnelRaw.traceId,
+      runId: tunnelRaw.runId,
+      expiresAt: tunnelRaw.expiresAt,
+    };
+  }
+  if (!tunnel && (typeof payload.key !== "string" || payload.key.length === 0)) {
+    throw new Error("Semantic token exchange did not return a tunnel session");
   }
   const runtime = payload.runtime;
   if (
@@ -208,7 +277,7 @@ export async function mintActionToken({ tier, env = process.env, fetchImpl = fet
     throw new Error("Semantic token exchange did not return a runtime lease");
   }
   return {
-    key: payload.key,
+    ...(tunnel ? { tunnel } : { key: payload.key }),
     runtime: {
       sha256: runtime.sha256.toLowerCase(),
       lease: runtime.lease,
@@ -216,7 +285,28 @@ export async function mintActionToken({ tier, env = process.env, fetchImpl = fet
     },
     creditsCharged: typeof payload.creditsCharged === "number" ? payload.creditsCharged : undefined,
     creditBalance: typeof payload.creditBalance === "number" ? payload.creditBalance : undefined,
+    sizeTier:
+      typeof payload.sizeTier === "string" &&
+      ["S", "M", "L", "XL", "XXL", "XXXL", "4XL", "5XL", "6XL", "7XL", "8XL"].includes(
+        payload.sizeTier,
+      )
+        ? payload.sizeTier
+        : undefined,
+    multiplier: typeof payload.multiplier === "number" ? payload.multiplier : undefined,
+    changedLines: typeof payload.changedLines === "number" ? payload.changedLines : undefined,
+    changedFiles: typeof payload.changedFiles === "number" ? payload.changedFiles : undefined,
   };
+}
+
+function pullRequestSizeFromEvent(event) {
+  const pr = event?.pull_request;
+  const changedLines =
+    typeof pr?.additions === "number" && typeof pr?.deletions === "number"
+      ? Math.max(0, pr.additions + pr.deletions)
+      : undefined;
+  const changedFiles =
+    typeof pr?.changed_files === "number" ? Math.max(0, pr.changed_files) : undefined;
+  return { changedLines, changedFiles };
 }
 
 export async function runSetup(env = process.env, fetchImpl = fetch) {
@@ -236,19 +326,53 @@ export async function runSetup(env = process.env, fetchImpl = fetch) {
     return { enabled: false, reason: decision.reason };
   }
 
-  const minted = await mintActionToken({ tier, env, fetchImpl });
+  const { changedLines, changedFiles } = pullRequestSizeFromEvent(event);
+  let minted;
+  try {
+    minted = await mintActionToken({
+      tier,
+      changedLines,
+      changedFiles,
+      env,
+      fetchImpl,
+    });
+  } catch (error) {
+    if (error?.code === "AUTO_REVIEW_DISABLED") {
+      if (env.GITHUB_ENV) {
+        fs.appendFileSync(env.GITHUB_ENV, "SEMANTIC_REVIEW_SKIPPED=true\n", "utf8");
+      }
+      writeOutputs(env, {
+        review_enabled: "false",
+        retention_days: String(retentionDays),
+      });
+      process.stdout.write("Semantic review skipped: auto_review_disabled\n");
+      return { enabled: false, reason: "auto_review_disabled" };
+    }
+    throw error;
+  }
+  if (minted.key) {
+    maskSecret(env, minted.key);
+  } else if (minted.tunnel?.token) {
+    maskSecret(env, minted.tunnel.token);
+  }
   const runnerTemp = env.RUNNER_TEMP?.trim();
   if (!runnerTemp) {
     throw new Error("Semantic setup requires RUNNER_TEMP.");
   }
+  const effectiveChangedLines = minted.changedLines ?? changedLines;
+  const effectiveChangedFiles = minted.changedFiles ?? changedFiles;
   const session = {
     version: 1,
     appOrigin: ACTION_APP_ORIGIN,
-    openrouterApiKey: minted.key,
+    ...(minted.tunnel ? { tunnel: minted.tunnel } : { openrouterApiKey: minted.key }),
     tier,
     ...(failOn ? { failOn } : {}),
     retentionDays,
     runtime: minted.runtime,
+    ...(minted.sizeTier ? { sizeTier: minted.sizeTier } : {}),
+    ...(minted.multiplier !== undefined ? { multiplier: minted.multiplier } : {}),
+    ...(effectiveChangedLines !== undefined ? { changedLines: effectiveChangedLines } : {}),
+    ...(effectiveChangedFiles !== undefined ? { changedFiles: effectiveChangedFiles } : {}),
   };
   const sessionDir = path.join(runnerTemp, "semantic");
   const sessionFile = path.join(sessionDir, "session.json.enc");
@@ -270,7 +394,6 @@ export async function runSetup(env = process.env, fetchImpl = fetch) {
   fs.chmodSync(sessionDir, 0o700);
   fs.writeFileSync(sessionFile, JSON.stringify(envelope), { encoding: "utf8", mode: 0o600 });
   fs.chmodSync(sessionFile, 0o600);
-  maskSecret(env, minted.key);
   writeOutputs(env, {
     review_enabled: "true",
     retention_days: String(retentionDays),

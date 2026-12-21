@@ -5,7 +5,7 @@ inputs:
   tier:
     description: Review depth for this run (fast, balanced, or deep).
     required: false
-    default: balanced
+    default: fast
   fail-on:
     description: Optional severity that should fail the workflow (high or medium).
     required: false
@@ -23,11 +23,11 @@ outputs:
     description: Artifact retention days configured for this run.
     value: ${{ steps.setup.outputs.retention_days }}
   session_key:
-    description: Ephemeral single-use key that decrypts the session artifact for the review job. It contains no provider key.
+    description: Ephemeral single-use key that decrypts the session file for the review step. It contains no provider key.
     value: ${{ steps.setup.outputs.session_key }}
-  session_artifact_id:
-    description: GitHub Actions artifact ID for the encrypted session.
-    value: ${{ steps.upload_session.outputs.artifact-id }}
+  session_path:
+    description: Path to the encrypted single-job session file.
+    value: ${{ steps.setup.outputs.session_path }}
 
 runs:
   using: composite
@@ -35,7 +35,7 @@ runs:
     - name: Set up Node.js
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
-        node-version: "22"
+        node-version: "26"
 
     - name: Authenticate with Semantic (OIDC)
       id: setup
@@ -47,14 +47,3 @@ runs:
       run: |
         set -euo pipefail
         node "$GITHUB_ACTION_PATH/setup.mjs"
-
-    - name: Upload encrypted Semantic session
-      id: upload_session
-      if: ${{ steps.setup.outputs.review_enabled == 'true' }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-      with:
-        name: semantic-session-${{ github.run_id }}-${{ github.run_attempt }}
-        path: ${{ steps.setup.outputs.session_path }}
-        if-no-files-found: error
-        retention-days: 1
-        compression-level: 0

@@ -1,7 +1,19 @@
 name: Semantic Review
 description: Run a read-only Semantic review on the pinned runtime and upload its encrypted bundle and metadata.
 
+inputs:
+  retention-days:
+    description: Artifact retention days for the encrypted review bundle and metadata (1 to 90).
+    required: false
+    default: "14"
+
 outputs:
+  metadata-path:
+    description: Path to the unpublished review metadata written by the review CLI.
+    value: ${{ steps.review.outputs.metadata-path }}
+  bundle-path:
+    description: Path to the encrypted review bundle written by the review CLI.
+    value: ${{ steps.review.outputs.bundle-path }}
   artifact_id:
     description: GitHub Actions artifact ID for the encrypted review bundle.
     value: ${{ steps.upload.outputs['artifact-id'] }}
@@ -14,13 +26,15 @@ runs:
   steps:
     - name: Prepare Semantic session
       shell: bash
+      env:
+        SEMANTIC_ARTIFACT_RETENTION_DAYS: ${{ inputs.retention-days }}
       run: |
         set -euo pipefail
         if [[ -z "${SEMANTIC_SESSION_KEY:-}" ]]; then
           echo "Semantic session key is not configured. Run the pinned Semantic workflow first." >&2
           exit 1
         fi
-        if [[ ! -f "$RUNNER_TEMP/semantic-session/session.json.enc" ]]; then
+        if [[ ! -f "$RUNNER_TEMP/semantic/session.json.enc" && ! -f "$RUNNER_TEMP/semantic-session/session.json.enc" ]]; then
           echo "Encrypted Semantic session is not configured. Run the pinned Semantic workflow first." >&2
           exit 1
         fi
@@ -42,8 +56,12 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        SESSION_ENCRYPTED="$RUNNER_TEMP/semantic/session.json.enc"
+        if [[ ! -f "$SESSION_ENCRYPTED" ]]; then
+          SESSION_ENCRYPTED="$RUNNER_TEMP/semantic-session/session.json.enc"
+        fi
         node "${SEMANTIC_RUNTIME_DIR}/packages/control-plane/dist/action/cli.js" review \
-          --encrypted-session "$RUNNER_TEMP/semantic-session/session.json.enc" \
+          --encrypted-session "$SESSION_ENCRYPTED" \
           --session-file "$RUNNER_TEMP/semantic/session.json" \
           --repo-dir "$GITHUB_WORKSPACE" \
           --output-dir "$RUNNER_TEMP/semantic-review"
@@ -55,7 +73,7 @@ runs:
         name: ${{ steps.review.outputs.artifact-name }}
         path: ${{ steps.review.outputs.bundle-path }}
         if-no-files-found: error
-        retention-days: ${{ env.SEMANTIC_ARTIFACT_RETENTION_DAYS }}
+        retention-days: ${{ inputs.retention-days }}
         compression-level: 0
 
     - name: Upload review metadata
@@ -65,5 +83,5 @@ runs:
         name: semantic-review-metadata-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ steps.review.outputs.metadata-path }}
         if-no-files-found: error
-        retention-days: ${{ env.SEMANTIC_ARTIFACT_RETENTION_DAYS }}
+        retention-days: ${{ inputs.retention-days }}
         compression-level: 0

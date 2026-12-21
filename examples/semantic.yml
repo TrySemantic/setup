@@ -1,13 +1,26 @@
+# semantic-review-workflow-version: 2
 name: Semantic
+run-name: "Semantic PR #${{ github.event.inputs.pr_number || github.event.pull_request.number || github.ref }}"
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to review.
+        required: true
+        type: string
+      head_repo:
+        description: Internal head repository full name for fork checks.
+        required: false
+        type: string
+        default: ""
 
 permissions: {}
 
 concurrency:
-  group: semantic-${{ github.event.pull_request.number || github.ref }}
+  group: semantic-${{ github.event.pull_request.number || github.event.inputs.pr_number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -18,6 +31,7 @@ jobs:
       contents: read
       id-token: write
       pull-requests: write
-    uses: TrySemantic/setup/.github/workflows/semantic.yml@920127616ed1a151e9a812724c68ad71b32f13b4
+    uses: TrySemantic/setup/.github/workflows/semantic.yml@37f7cc44c191dace349ae98919931ddfa59e3c92
     with:
-      tier: balanced
+      tier: fast
+      pr_number: ${{ github.event.inputs.pr_number || '' }}
